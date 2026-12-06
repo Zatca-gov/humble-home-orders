@@ -17,7 +17,7 @@
  */
 const { geminiConfigured, readReceiptWithGemini, isQuotaError } = require('../_lib/gemini-receipt');
 
-const MAX_BASE64_BYTES = 4 * 1024 * 1024; // photos are max 2 MB in the app
+const MAX_BASE64_BYTES = 4 * 1024 * 1024; // photos are shrunk to 1600 px in the browser before upload, so ~300 KB
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -51,7 +51,7 @@ module.exports = async function handler(req, res) {
   }
   const imageBase64 = body && body.imageBase64;
   if (typeof imageBase64 !== 'string' || !imageBase64 || imageBase64.length > MAX_BASE64_BYTES) {
-    return res.status(400).json({ error: 'Send { imageBase64, mimeType } — a photo under 2 MB.' });
+    return res.status(400).json({ error: 'Send { imageBase64, mimeType } — a photo under 3 MB.' });
   }
   if (!/^[A-Za-z0-9+/=\s]+$/.test(imageBase64)) {
     return res.status(400).json({ error: 'imageBase64 is not valid base64.' });
@@ -63,6 +63,7 @@ module.exports = async function handler(req, res) {
     });
     return res.status(200).json({
       configured: true, source: result.source, model: result.model,
+      modelFallback: Boolean(result.modelFallback),
       parsed: result.parsed, rawText: result.rawText,
     });
   } catch (e) {

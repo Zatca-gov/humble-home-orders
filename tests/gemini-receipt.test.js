@@ -223,3 +223,108 @@ test('readReceiptWithGemini: stubbed Gemini reply parses, no key fails as not-co
     if (prevModel === undefined) { delete process.env.GEMINI_MODEL; } else { process.env.GEMINI_MODEL = prevModel; }
   }
 });
+
+test('readReceiptWithGemini: 503 overload on 3.8-flash retries free Flash-Lite once and returns its read', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevModel = process.env.GEMINI_MODEL;
+  try {
+    process.env.GEMINI_API_KEY = 'test-key';
+    delete process.env.GEMINI_MODEL;
+    const seen = [];
+    const flakyFetch = async (url) => {
+      seen.push(url);
+      if (url.indexOf('gemini-3.8-flash') !== -1) {
+        return { ok: false, status: 503, text: async () => '{"error":{"status":"UNAVAILABLE"}}' };
+      }
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: GEMINI_1244 }] } }] }) };
+    };
+    const out = await readReceiptWithGemini({ imageBase64: 'aGVsbG8=', mimeType: 'image/jpeg', fetchImpl: flakyFetch });
+    assert.equal(out.model, 'gemini-3.5-flash-lite');
+    assert.equal(out.modelFallback, true);
+    assert.equal(out.parsed.invoiceNo.value, '1244');
+    assert.equal(seen.length, 2);
+    assert.ok(seen[1].indexOf('gemini-3.5-flash-lite') !== -1, 'second call must go to the lite model');
+  } finally {
+    if (prevKey === undefined) { delete process.env.GEMINI_API_KEY; } else { process.env.GEMINI_API_KEY = prevKey; }
+    if (prevModel === undefined) { delete process.env.GEMINI_MODEL; } else { process.env.GEMINI_MODEL = prevModel; }
+  }
+});
+
+test('readReceiptWithGemini: 429 quota on primary also retries Lite; if Lite fails too the original error is thrown', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevModel = process.env.GEMINI_MODEL;
+  try {
+    process.env.GEMINI_API_KEY = 'test-key';
+    delete process.env.GEMINI_MODEL;
+    const calls = [];
+    const alwaysFail = async (url) => {
+      calls.push(url);
+      return { ok: false, status: 429, text: async () => 'quota' };
+    };
+    await assert.rejects(
+      () => readReceiptWithGemini({ imageBase64: 'aGVsbG8=', mimeType: 'image/jpeg', fetchImpl: alwaysFail }),
+      (e) => { assert.equal(e.code, 'quota'); assert.equal(e.status, 429); return true; }
+    );
+    assert.equal(calls.length, 2, 'primary + one lite retry, never a loop');
+    assert.ok(calls[1].indexOf('gemini-3.5-flash-lite') !== -1);
+  } finally {
+    if (prevKey === undefined) { delete process.env.GEMINI_API_KEY; } else { process.env.GEMINI_API_KEY = prevKey; }
+    if (prevModel === undefined) { delete process.env.GEMINI_MODEL; } else { process.env.GEMINI_MODEL = prevModel; }
+  }
+});
+
+test('readReceiptWithGemini: when the primary model already IS Lite, a 503 is not retried', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevModel = process.env.GEMINI_MODEL;
+  try {
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.GEMINI_MODEL = 'gemini-3.5-flash-lite';
+    let calls = 0;
+    const failFetch = async () => { calls += 1; return { ok: false, status: 503, text: async () => 'overloaded' }; };
+    await assert.rejects(
+      () => readReceiptWithGemini({ imageBase64: 'aGVsbG8=', mimeType: 'image/jpeg', fetchImpl: failFetch }),
+      (e) => { assert.equal(e.status, 503); return true; }
+    );
+    assert.equal(calls, 1);
+  } finally {
+    if (prevKey === undefined) { delete process.env.GEMINI_API_KEY; } else { process.env.GEMINI_API_KEY = prevKey; }
+    if (prevModel === undefined) { delete process.env.GEMINI_MODEL; } else { process.env.GEMINI_MODEL = prevModel; }
+  }
+});
+
+test('prompt pins the known failure points: item codes are not colour, amounts must add up, sale date is the top date', () => {
+  const { geminiReceiptPrompt } = require('../api/_lib/gemini-receipt');
+  const p = geminiReceiptPrompt();
+  assert.ok(p.indexOf('11032-12') !== -1, 'item-code example must be in the prompt');
+  assert.ok(p.indexOf('never put them in colour') !== -1);
+  assert.ok(p.indexOf('total MUST equal advance + balance') !== -1);
+  assert.ok(p.indexOf('NOT a delivery date') !== -1);
+});
+
+test('readReceiptWithGemini: a hung primary model times out and the Lite retry answers', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevModel = process.env.GEMINI_MODEL;
+  try {
+    process.env.GEMINI_API_KEY = 'test-key';
+    delete process.env.GEMINI_MODEL;
+    const hangingFetch = (url, opts) => {
+      if (url.indexOf('gemini-3.8-flash') !== -1) {
+        // Never answers on its own; aborts when the signal fires.
+        return new Promise((resolve, reject) => {
+          const sig = opts && opts.signal;
+          if (sig) { sig.addEventListener('abort', () => { const e = new Error('aborted'); e.name = 'AbortError'; reject(e); }); }
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: GEMINI_1244 }] } }] }) });
+    };
+    const t0 = Date.now();
+    const out = await readReceiptWithGemini({ imageBase64: 'aGVsbG8=', mimeType: 'image/jpeg', fetchImpl: hangingFetch, timeoutMs: 50 });
+    assert.ok(Date.now() - t0 < 5000, 'must fail fast, not hang for minutes');
+    assert.equal(out.model, 'gemini-3.5-flash-lite');
+    assert.equal(out.modelFallback, true);
+    assert.equal(out.parsed.invoiceNo.value, '1244');
+  } finally {
+    if (prevKey === undefined) { delete process.env.GEMINI_API_KEY; } else { process.env.GEMINI_API_KEY = prevKey; }
+    if (prevModel === undefined) { delete process.env.GEMINI_MODEL; } else { process.env.GEMINI_MODEL = prevModel; }
+  }
+});

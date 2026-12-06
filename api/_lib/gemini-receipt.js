@@ -79,23 +79,26 @@ function geminiConfigured() {
   return Boolean(process.env.GEMINI_API_KEY);
 }
 
-/** The exact prompt sent with every receipt photo. */
+/** The exact prompt sent with every receipt photo.
+ * Tightened 2026-12-07 for the known failure points on the real
+ * receipts — Inv 1197's item codes (11032-12, 11032-010) were read
+ * as the colour, and amounts/dates were misread when the model
+ * guessed instead of re-reading. */
 function geminiReceiptPrompt() {
   return [
     'Read this Humble Home paper receipt photo and return JSON only, no other text.',
     'Fields (use null for anything you cannot read — never guess or invent a value):',
     'receiptNo: the invoice/order number printed as NO. on the receipt (digits only, e.g. "1244").',
-    'saleDate: the receipt date as DD/MM/YYYY (e.g. "21/11/2026").',
+    'saleDate: the receipt date at the TOP of the receipt, next to Date / NO. — NOT a delivery date (e.g. "21/11/2026").',
     'deliveryDate: the written delivery date if the receipt shows one, else null.',
     'customerName: the name in the Cust.Name box, else null.',
-    'customerPhone: the mobile in the Cust.Mob box, digits and spaces only, else null.',
-    'item: the item in the table/Model row, e.g. "Sofa Bed 200" or "Sofa Bed 230x180", else null.',
+    'customerPhone: the mobile in the Cust.Mob box, exactly as printed, digits and spaces only (e.g. "050 447 3027").',
+    'item: the item name AND any codes printed with it in the item table, e.g. "Sofa Bed 200" or "Pillow Cover 11032-12, 11032-010". Codes like 11032-12 are part of the ITEM — never put them in colour.',
     'size: the size/dimension if shown, e.g. "230x180", else null.',
-    'colour: the colour code if shown, else null.',
-    'fabric: the fabric if shown, else null.',
-    'total: the Total AED amount as a number, else null.',
-    'advance: the Advance amount as a number, else null.',
-    'balance: the Balance amount as a number, else null.',
+    'colour: ONLY a colour name or code if the receipt labels it as a colour (e.g. "5058-15" on the LPO colour row). Never put an item code here.',
+    'fabric: the fabric name if shown, e.g. "Alnassaj" or "AL-nassage", else null.',
+    'total: the Total AED amount as a number. advance: the Advance amount. balance: the Balance amount.',
+    'Check the three amounts before answering: total MUST equal advance + balance (e.g. 5250 = 3600 + 1650). If they do not add up, re-read the three numbers from the totals box — the Total is the biggest number there. Do not invent a number to make them add up; if one still cannot be read, return null for it.',
     'Example: {"receiptNo":"1244","saleDate":"21/11/2026","deliveryDate":null,"customerName":"NAVEED","customerPhone":"050-447 3027","item":"Sofa Bed 200","size":null,"colour":null,"fabric":null,"total":5250,"advance":3600,"balance":1650}',
   ].join('\n');
 }
@@ -236,68 +239,116 @@ function isQuotaError(err) {
   return false;
 }
 
+const LITE_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+
 /**
  * Read one receipt photo with Gemini Flash (free tier).
  * imageBase64: the photo as base64 (no data: prefix). mimeType:
  * e.g. image/jpeg. fetchImpl is injectable for tests.
- * Returns { parsed, rawText, model, source: 'gemini-flash' }.
+ * Returns { parsed, rawText, model, source: 'gemini-flash',
+ * modelFallback: true when the lite model answered instead }.
  * Throws an Error with .code 'not-configured' (no key), 'quota'
  * (429 / quota 403 — fall back to Tesseract), or 'gemini-error'.
+ *
+ * Speed / reliability, 2026-12-07: gemini-3.8-flash was returning
+ * HTTP 503 "high demand / UNAVAILABLE" live and taking 17–38s to
+ * fail, which sent every read to the slow Tesseract fallback. So
+ * on a 503 (overloaded) or 429 (quota) the read is retried ONCE
+ * with the free Flash-Lite model (gemini-3.5-flash-lite — same free
+ * tier, its own higher quota, lighter and usually faster). Still
+ * free only: a Pro/Ultra model is never tried, and if Lite also
+ * fails the original error is thrown so the caller falls back to
+ * Tesseract as before.
  */
-async function readReceiptWithGemini({ imageBase64, mimeType, fetchImpl }) {
+async function readReceiptWithGemini({ imageBase64, mimeType, fetchImpl, timeoutMs }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     const e = new Error('Gemini is not configured (GEMINI_API_KEY missing). Use Tesseract in the browser instead.');
     e.code = 'not-configured';
     throw e;
   }
-  const model = geminiModel();
+  const primaryModel = geminiModel();
   const fetchFn = fetchImpl || fetch;
-  const url = GEMINI_API_BASE + '/' + encodeURIComponent(model) + ':generateContent';
-  let res;
+  const body = JSON.stringify({
+    contents: [{ parts: [
+      { text: geminiReceiptPrompt() },
+      { inline_data: { mime_type: mimeType || 'image/jpeg', data: imageBase64 } },
+    ] }],
+    generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1024, temperature: 0 },
+  });
+  async function callModel(model) {
+    const url = GEMINI_API_BASE + '/' + encodeURIComponent(model) + ':generateContent';
+    let res;
+    // Never hang forever: live on 2026-12-07 a read hung for 270s
+    // with no reply at all. Abort at 50s so the caller gets the
+    // lite retry / Tesseract fallback instead of an endless spinner.
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs || 50000) : null;
+    try {
+      res = await fetchFn(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body,
+        signal: controller ? controller.signal : undefined,
+      });
+    } catch (e) {
+      const timedOut = e && e.name === 'AbortError';
+      const err = new Error(timedOut
+        ? 'Gemini took too long to answer (over 50 seconds). Use Tesseract or type the details by hand.'
+        : 'Could not reach Gemini: ' + String(e && e.message ? e.message : e));
+      // A timeout is treated like an overload (503) so the lite
+      // retry below gets a chance instead of failing outright.
+      err.code = 'gemini-error';
+      err.status = timedOut ? 503 : 0;
+      throw err;
+    } finally {
+      if (timer) { clearTimeout(timer); }
+    }
+    if (!res.ok) {
+      let detail = '';
+      try { detail = await res.text(); } catch (e) { /* ignore */ }
+      const err = new Error('Gemini read failed (HTTP ' + res.status + '). ' +
+        (res.status === 429
+          ? 'Free-tier quota hit for today — fall back to Tesseract and flag the receipt for a staff check.'
+          : 'Use Tesseract or type the details by hand.'));
+      err.status = res.status;
+      err.code = res.status === 429 ? 'quota' : 'gemini-error';
+      err.detail = detail ? detail.slice(0, 500) : undefined;
+      throw err;
+    }
+    const responseBody = await res.json();
+    const text = responseBody && responseBody.candidates && responseBody.candidates[0] &&
+      responseBody.candidates[0].content && responseBody.candidates[0].content.parts &&
+      responseBody.candidates[0].content.parts.map((p) => p.text || '').join('');
+    if (!text) {
+      const err = new Error('Gemini returned no text for this photo. Use Tesseract or type the details by hand.');
+      err.code = 'gemini-error';
+      throw err;
+    }
+    return { parsed: parseGeminiReceiptJson(text), rawText: text, model, source: 'gemini-flash' };
+  }
   try {
-    res = await fetchFn(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [
-          { text: geminiReceiptPrompt() },
-          { inline_data: { mime_type: mimeType || 'image/jpeg', data: imageBase64 } },
-        ] }],
-        generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1024, temperature: 0 },
-      }),
-    });
+    return await callModel(primaryModel);
   } catch (e) {
-    const err = new Error('Could not reach Gemini: ' + String(e && e.message ? e.message : e));
-    err.code = 'gemini-error';
-    throw err;
+    // One free retry on the lighter model when the main model is
+    // overloaded (503), its quota is hit (429), or it times out
+    // (also reported as 503 — see callModel). Never when the
+    // primary model already IS the lite model, and never on a
+    // network error (fetch threw) or a bad reply.
+    const retryable = (e.status === 503 || e.status === 429) && primaryModel !== LITE_FALLBACK_MODEL;
+    if (!retryable) { throw e; }
+    try {
+      const lite = await callModel(LITE_FALLBACK_MODEL);
+      lite.modelFallback = true;
+      return lite;
+    } catch (e2) {
+      throw e; // report the original failure, not the retry's
+    }
   }
-  if (!res.ok) {
-    let detail = '';
-    try { detail = await res.text(); } catch (e) { /* ignore */ }
-    const err = new Error('Gemini read failed (HTTP ' + res.status + '). ' +
-      (res.status === 429
-        ? 'Free-tier quota hit for today — fall back to Tesseract and flag the receipt for a staff check.'
-        : 'Use Tesseract or type the details by hand.'));
-    err.status = res.status;
-    err.code = res.status === 429 ? 'quota' : 'gemini-error';
-    err.detail = detail ? detail.slice(0, 500) : undefined;
-    throw err;
-  }
-  const body = await res.json();
-  const text = body && body.candidates && body.candidates[0] &&
-    body.candidates[0].content && body.candidates[0].content.parts &&
-    body.candidates[0].content.parts.map((p) => p.text || '').join('');
-  if (!text) {
-    const err = new Error('Gemini returned no text for this photo. Use Tesseract or type the details by hand.');
-    err.code = 'gemini-error';
-    throw err;
-  }
-  return { parsed: parseGeminiReceiptJson(text), rawText: text, model, source: 'gemini-flash' };
 }
 
 module.exports = {
-  DEFAULT_MODEL, FREE_FLASH_MODELS, GEMINI_API_BASE,
+  DEFAULT_MODEL, FREE_FLASH_MODELS, GEMINI_API_BASE, LITE_FALLBACK_MODEL,
   geminiModel, geminiConfigured, geminiReceiptPrompt,
   parseGeminiReceiptJson, normaliseDate, normaliseAmount,
   deadlineFromDates, isQuotaError, readReceiptWithGemini,

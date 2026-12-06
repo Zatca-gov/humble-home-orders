@@ -58,7 +58,7 @@ var MAX_REQUESTS = 50;
 var FIRST_ORDER_NUMBER = 1001;
 var REMINDER_DAYS_BEFORE_DEADLINE = 2;
 var DELIVERY_DAYS_FROM_SALE = 7; // PERMANENT rule (Sameer 2026-12-04): deadline is ALWAYS sale + 7 days, NEVER 10 days
-var MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+var MAX_PHOTO_BYTES = 10 * 1024 * 1024; // photos over this are rejected; smaller ones are shrunk to 1600 px before upload
 
 var TEAM_WHATSAPP_DIGITS = '971522307573'; // +971 52 230 7573
 var REMINDER_WHATSAPP_DIGITS = '971554850711'; // +971 55 485 0711 ONLY
@@ -1135,38 +1135,88 @@ function mergeParsedReceipts(a, b) {
  * the invoice number on Inv 1197 — while the first two passes hold
  * the invoice number and the amounts. If a later pass fails, the
  * earlier passes stand on their own. */
+/* Shrinks a receipt photo before it is sent to the server (2026-12-07:
+ * phone photos are 3–6 MB, and the old code sent the full photo — slow
+ * to upload, and anything over 2 MB was rejected outright). The photo
+ * is scaled down to at most 1600 px on its longest side and saved as
+ * JPEG quality 0.82: on the two real test receipts that is still
+ * plenty of resolution for the handwriting (1244 is 936×1322,
+ * 1197 is 1200×1600 — both already under the cap, so they pass
+ * through unchanged), while a 4032×3024 phone photo drops from
+ * ~4 MB to ~300 KB. On ANY failure it resolves with the original
+ * file, so shrinking can never break a read. */
+var RECEIPT_MAX_EDGE = 1600;
+function shrinkReceiptPhoto(file) {
+  return new Promise(function (resolve) {
+    try {
+      if (!file || !file.type || file.type.indexOf('image/') !== 0) { resolve(file); return; }
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+          if (!w || !h) { URL.revokeObjectURL(url); resolve(file); return; }
+          var scale = Math.min(1, RECEIPT_MAX_EDGE / Math.max(w, h));
+          if (scale >= 1 && file.size <= 2 * 1024 * 1024) {
+            URL.revokeObjectURL(url); resolve(file); return; // already small enough
+          }
+          var canvas = document.createElement('canvas');
+          canvas.width = Math.round(w * scale);
+          canvas.height = Math.round(h * scale);
+          var ctx = canvas.getContext('2d');
+          if (!ctx) { URL.revokeObjectURL(url); resolve(file); return; }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(url);
+          if (canvas.toBlob) {
+            canvas.toBlob(function (blob) {
+              resolve(blob && blob.size > 0 ? blob : file);
+            }, 'image/jpeg', 0.82);
+          } else { resolve(file); }
+        } catch (e) { URL.revokeObjectURL(url); resolve(file); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    } catch (e) { resolve(file); }
+  });
+}
+
 /* Reads a receipt photo with Gemini Flash (free tier) via the
  * server — the key never reaches the browser. Returns the same
  * shape as the Tesseract read ({text, parsed, confidence}), so the
  * review panel is unchanged. Any failure rejects, and the caller
  * falls back to Tesseract. */
 function readReceiptViaGemini(file, onProgress) {
-  if (onProgress) { onProgress(10); }
-  return new Promise(function (resolve, reject) {
-    var reader = new FileReader();
-    reader.onload = function () {
-      var dataUrl = String(reader.result || '');
-      var base64 = dataUrl.indexOf(',') !== -1 ? dataUrl.slice(dataUrl.indexOf(',') + 1) : '';
-      if (!base64) { reject(new Error('Could not read the photo file.')); return; }
-      if (onProgress) { onProgress(40); }
-      fetch('/api/receipts/read', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: base64, mimeType: file.type || 'image/jpeg' }),
-      }).then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
-        .then(function (out) {
-          if (onProgress) { onProgress(90); }
-          if (out.status !== 200 || !out.data || !out.data.parsed) {
-            reject(new Error(out.data && out.data.error ? out.data.error : 'Gemini read failed.'));
-            return;
-          }
-          var parsed = out.data.parsed;
-          parsed.rawText = out.data.rawText || '';
-          resolve({ text: parsed.rawText, confidence: null, parsed: parsed, source: 'Gemini Flash (free)' });
-        }).catch(function (e) { reject(e); });
-    };
-    reader.onerror = function () { reject(new Error('Could not read the photo file.')); };
-    reader.readAsDataURL(file);
+  if (onProgress) { onProgress(5); }
+  return shrinkReceiptPhoto(file).then(function (small) {
+    if (onProgress) { onProgress(15); }
+    var sendFile = small || file;
+    var sendType = sendFile.type || 'image/jpeg';
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var dataUrl = String(reader.result || '');
+        var base64 = dataUrl.indexOf(',') !== -1 ? dataUrl.slice(dataUrl.indexOf(',') + 1) : '';
+        if (!base64) { reject(new Error('Could not read the photo file.')); return; }
+        if (onProgress) { onProgress(40); }
+        fetch('/api/receipts/read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageBase64: base64, mimeType: sendType }),
+        }).then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+          .then(function (out) {
+            if (onProgress) { onProgress(90); }
+            if (out.status !== 200 || !out.data || !out.data.parsed) {
+              reject(new Error(out.data && out.data.error ? out.data.error : 'Gemini read failed.'));
+              return;
+            }
+            var parsed = out.data.parsed;
+            parsed.rawText = out.data.rawText || '';
+            resolve({ text: parsed.rawText, confidence: null, parsed: parsed, source: 'Gemini Flash (free)' });
+          }).catch(function (e) { reject(e); });
+      };
+      reader.onerror = function () { reject(new Error('Could not read the photo file.')); };
+      reader.readAsDataURL(sendFile);
+    });
   });
 }
 
@@ -2114,9 +2164,12 @@ function bindNewReceiptUpload() {
     if (!file) { return; }
     if (!file.type.startsWith('image/')) { toast('Please choose a photo of the receipt.'); return; }
     if (file.size > MAX_PHOTO_BYTES) {
-      toast('That photo is over 2 MB — please take a smaller photo or a screenshot of it.');
+      toast('That photo is over 10 MB — please take a smaller photo or a screenshot of it.');
       return;
     }
+    /* Big phone photos are shrunk to 1600 px before sending (see
+     * shrinkReceiptPhoto), so a 3–6 MB photo uploads fast instead
+     * of being rejected — the old 2 MB limit is gone. */
     var reader = new FileReader();
     reader.onload = function () {
       var dataUrl = String(reader.result || '');
