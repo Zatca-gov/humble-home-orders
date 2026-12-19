@@ -13,7 +13,6 @@
 <header class="site-header">
   <div class="container">
     <h1>Humble Home <span>Orders</span></h1>
-    <p class="tagline">Made-to-measure furniture, curtains and marble — Dubai</p>
     <nav>
       <a href="#/order" id="nav-order">Place an order</a>
       <a href="#/orders" id="nav-orders">Staff orders</a>
@@ -26,13 +25,6 @@
   <section id="page-order">
     <div id="order-form-wrap">
       <h2>Place an order</h2>
-      <p>Tell us what you need. We visit for a free consultation, measure your space and send you a clear quotation. You pay nothing now — the price and the delivery deadline are agreed in the quotation, after you approve it.</p>
-      <ol class="steps">
-        <li>You place the order here and get a receipt with your order number.</li>
-        <li>The order goes to our team on WhatsApp.</li>
-        <li>We call you to arrange the free visit and send your quotation.</li>
-        <li>Delivery is 7 days from the sale date on your receipt — our team sets the deadline from the receipt.</li>
-      </ol>
       <form id="order-form" novalidate>
         <div class="form-grid">
           <div class="form-group">
@@ -88,26 +80,19 @@
         <button class="btn-outline" type="button" id="receipt-copy">Copy receipt</button>
         <a class="btn-plain" href="#/order" id="receipt-new">Place another order</a>
       </div>
-      <p class="note">WhatsApp opens with the message ready — tap Send in WhatsApp to deliver it. The order was also emailed to the team.</p>
     </div>
   </section>
 
   <!-- Staff page -->
   <section id="page-orders" hidden>
     <h2>Orders — staff</h2>
-    <p class="warning"><strong>Staff only.</strong> This page has no login yet and shows customer names and phone numbers. Do not publish it open — protect it with a team login before it goes live.</p>
     <p id="due-banner" class="due-banner" hidden></p>
     <div class="order-card upload-card" id="new-receipt-card">
-      <h3>1 — Upload the receipt photo</h3>
-      <ol class="upload-steps">
-        <li><strong>Upload the photo</strong> — tap the big button below, or “Take photo with camera” on a phone.</li>
-        <li><strong>Check what was read</strong> — fix anything wrong.</li>
-        <li><strong>Tap “Check done”</strong> — the order is created. Deadline = sale date + 7 days.</li>
-      </ol>
+      <h3>Upload receipt</h3>
       <label class="upload-drop" id="new-receipt-drop" for="new-receipt-photo">
         <span class="upload-drop-icon" aria-hidden="true">+</span>
-        <span class="upload-drop-title">Tap to upload the receipt photo</span>
-        <span class="upload-drop-sub">Take a photo or choose one from the gallery · max 2 MB · Nothing is sent anywhere until you check it</span>
+        <span class="upload-drop-title">Upload receipt photo</span>
+        <span class="upload-drop-sub">Tap here · max 2 MB</span>
       </label>
       <input type="file" id="new-receipt-photo" class="visually-hidden" accept="image/*">
       <div class="upload-actions">
@@ -125,16 +110,13 @@
       </div>
       <p id="new-receipt-status" class="note" hidden></p>
       <div id="new-receipt-review"></div>
-      <p class="note">Handwriting is not read perfectly — printed dates and numbers read best. Sameer will tell the team to write clearly on the receipts so the auto-read works better. Always check the details below before creating the order.</p>
     </div>
     <div id="drive-receipts" hidden></div>
     <div id="reminders-queue"></div>
-    <p class="hint">There is only ONE receipt upload on this page — the big one at the top, for staff only. Customers never upload a receipt: they place an order on the other page, and staff upload the receipt here. Upload the photo — the app reads the sale date, invoice number, customer, item and amounts from it and shows you what it read. Check it, fix anything wrong, then tap "Use these details". The deadline fills in as sale date + 7 days, always — never 10 days — and the reminder as sale + 5 days. <strong>Uploading a receipt sends nothing to +971 55 485 0711</strong> — the only message to that number is the reminder in the queue above, on its due day (deadline − 2 days), with all the order information in it. <strong>The manual fields stay below on every order</strong> — you can always type or fix any field by hand, and if the auto-read cannot work (no internet, unclear handwriting) the manual fields are the fallback. The 2-day reminder (sale + 5 days when auto-calculated) goes <strong>only</strong> to +971 55 485 0711 (the Humble Home website phone) — nowhere else, never to the customer.</p>
     <div id="orders-list"></div>
-    <p id="orders-empty" class="note">No orders yet in this browser. Orders placed here are stored in this browser only until the shared store is set up — see the setup guide.</p>
+    <p id="orders-empty" class="note">No orders yet.</p>
   </section>
 
-  <p class="limits"><strong>Honest limits:</strong> WhatsApp links only open a chat with the text ready — you still tap Send. No receipt is ever sent to a customer from this site — the site is for the deadline reminder only. <strong>The reminder is sent automatically at 09:00 PKT on its due day — but only once the WhatsApp Business API is set up</strong> (see SETUP-AUTOMATIC-REMINDERS.md: Firestore store + WhatsApp Cloud API + an approved template). Until then the reminder queue above is the fallback: uploading a receipt sends nothing to +971 55 485 0711 — the only message to that number is the reminder, on its due day (deadline − 2 days), with all the order information in it, and staff tap Send on that link. Orders live in this browser's localStorage only until the shared store is set up; an order placed on a customer's phone does not appear on the team's computer until then. Receipt photos are never sent to the shared store (they can be 2 MB — over the store's 1 MB limit) and stay in the staff browser only. <strong>Reading a receipt is not perfect:</strong> the photo is read by Gemini Flash on the free tier (no payment, no Premium) when it is set up, otherwise in your browser by Tesseract.js (it needs internet to load). Printed dates and numbers read best; handwritten names, items and amounts are often misread — that is why every value must be checked in the review step, and why the manual fields always stay on the page. If the read fails or the free quota is used up for the day, Tesseract is the fallback — and if that fails too, type the details by hand. Receipts dropped in the “Humble Home Receipts” Google Drive folder are picked up once a day and listed above for review — they are not orders until you check one and create it.</p>
 </main>
 
 <div id="toast" class="toast" hidden></div>
