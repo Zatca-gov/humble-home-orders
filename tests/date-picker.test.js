@@ -116,8 +116,9 @@ test('single staff upload: the per-order upload is gone — no second upload any
   assert.match(indexHtml, /id="new-receipt-photo"/);
   assert.match(indexHtml, /id="new-receipt-camera"/);
   assert.match(indexHtml, /capture="environment"/);
-  // the staff page says so, plainly
-  assert.match(indexHtml, /only ONE receipt upload/);
+  // simple UI: one prominent upload button, no long explanatory text
+  assert.match(indexHtml, /Upload receipt photo/);
+  assert.doesNotMatch(indexHtml, /Honest limits/);
 });
 
 test('customer page has no upload at all — only the staff page uploads receipts', () => {

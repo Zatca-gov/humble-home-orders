@@ -32,7 +32,7 @@ body {
 
 /* Header — near-black, like the main site, with a gold rule */
 .site-header { background: var(--color-primary); color: #fff; border-bottom: 3px solid var(--color-accent); }
-.site-header .container { padding-top: 36px; padding-bottom: 24px; }
+.site-header .container { padding-top: 20px; padding-bottom: 16px; }
 .site-header h1 {
   margin: 0;
   font-family: var(--font-heading);
@@ -75,7 +75,7 @@ h2, h3 {
   color: var(--color-primary);
   text-transform: uppercase;
 }
-h2 { font-size: 30px; margin: 40px 0 12px; }
+h2 { font-size: 28px; margin: 24px 0 12px; }
 h3 { font-size: 24px; }
 p { margin: 0 0 14px; }
 strong, b { font-weight: 700; color: var(--color-primary); }
@@ -285,25 +285,26 @@ strong, b { font-weight: 700; color: var(--color-primary); }
 }
 .upload-drop {
   display: block;
-  border: 2px dashed var(--color-accent);
+  border: 3px solid var(--color-accent);
   border-radius: var(--radius-md);
-  background: var(--color-white);
-  padding: 36px 20px;
+  background: var(--color-primary);
+  padding: 44px 20px;
   text-align: center;
   cursor: pointer;
   margin: 0 0 16px;
+  box-shadow: 0 12px 32px rgba(11,11,10,.25);
 }
-.upload-drop:hover, .upload-drop:focus-within { background: #fdfbf7; }
+.upload-drop:hover, .upload-drop:focus-within { background: #24231f; }
 .upload-drop.drag-over { background: #fdf6e7; border-style: solid; }
 .upload-drop-icon {
   display: block;
   font-family: var(--font-heading);
-  font-size: 52px;
+  font-size: 64px;
   line-height: 1;
   color: var(--color-accent);
 }
-.upload-drop-title { display: block; margin-top: 8px; font-size: 19px; font-weight: 700; color: var(--color-primary); }
-.upload-drop-sub { display: block; margin-top: 6px; font-size: 13px; font-weight: 400; color: var(--color-text); }
+.upload-drop-title { display: block; margin-top: 8px; font-size: 26px; font-weight: 800; color: #fff; }
+.upload-drop-sub { display: block; margin-top: 6px; font-size: 14px; font-weight: 600; color: #e8e0cf; }
 /* Phone camera capture: two big tap targets under the upload box.
    "Take photo" opens the rear camera on a phone (capture="environment"
    on its file input); "Choose from gallery" opens the normal picker.
